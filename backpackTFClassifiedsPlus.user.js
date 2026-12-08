@@ -1,21 +1,22 @@
 // ==UserScript==
 // @name         backpackTFClassifieds+
 // @namespace    https://steamcommunity.com/profiles/76561198967088046
-// @version      2.8.1
+// @version      2.8.2
 // @description  adds classifieds, stats and navigation tools to backpack.tf
 // @author       eeek
 // @match        https://backpack.tf/*
 // @noframes
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=backpack.tf
-// @source       https://github.com/yaboieeek/backpackTFClassifiedsPlus/
-// @updateURL https://github.com/yaboieeek/backpackTFClassifiedsPlus/raw/refs/heads/main/backpackTFClassifiedsPlus.user.js
-// @downloadURL https://github.com/yaboieeek/backpackTFClassifiedsPlus/raw/refs/heads/main/backpackTFClassifiedsPlus.user.js
+// @source       https://github.com/aryanbarik/backpackTFClassifiedsPlus/
+// @updateURL https://github.com/aryanbarik/backpackTFClassifiedsPlus/raw/refs/heads/main/backpackTFClassifiedsPlus.user.js
+// @downloadURL https://github.com/aryanbarik/backpackTFClassifiedsPlus/raw/refs/heads/main/backpackTFClassifiedsPlus.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      stntrading.eu
 // @connect      backpack.tf
+// @connect      schema.autobot.tf
 // ==/UserScript==
 
 (() => {
@@ -6653,6 +6654,116 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
     return new Date(rawDate).toISOString().split("T")[0];
   }
 
+  // War paint link helpers. Keep wear and texture separate from the base weapon.
+  const warPaintWears = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle Scarred'];
+  const warPaintWearPattern = /\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle Scarred)\)/i;
+  const enabledItemFlag = (value) => value === true || value === 1 || value === '1' || value === 'true';
+  function normalizeWarPaintData(data, pathname = window.location.pathname) {
+    const result = { ...data };
+    const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    const pathName = parts[0] === 'stats' ? parts[2] || '' : '';
+    const name = [result.skin_name, pathName, result.name].find((value) => warPaintWearPattern.test(value || '')) || result.name || '';
+    const wear = warPaintWearPattern.exec(name);
+    const wearTier = Number(result.wear_tier || result.wear);
+    if (!wear && !(wearTier >= 1 && wearTier <= 5)) return result;
+    result.skin_name = name;
+    result.wear_tier = String(wear ? warPaintWears.findIndex((value) => value.toLowerCase() === wear[1].toLowerCase()) + 1 : wearTier);
+    result.paint_kit = String(result.paint_kit || result.paintkit || '');
+    if (parts[0] === 'stats') {
+      result.craftable = parts[4] === 'Non-Craftable' ? '0' : result.craftable ?? '1';
+      result.tradable = parts[3] === 'Non-Tradable' ? '0' : result.tradable ?? '1';
+      result.quality = result.quality || ({ Strange: '11', Unusual: '5', 'Decorated Weapon': '15' }[parts[1]] || '15');
+    }
+    return result;
+  }
+  function isWarPaintData(data) {
+    return Number(data?.wear_tier) >= 1 && Number(data?.wear_tier) <= 5;
+  }
+  function warPaintMarketName(data) {
+    let name = (data.skin_name || data.name || '').replace(/\s*\|\s*/g, ' ').trim();
+    const prefixes = [];
+    if (enabledItemFlag(data.festivized) && !/\bFestivized\b/.test(name)) prefixes.push('Festivized');
+    if ((String(data.quality) === '11' || enabledItemFlag(data.quality_elevated)) && !/^Strange\s/.test(name)) prefixes.unshift('Strange');
+    if (String(data.quality) === '5' && !/\bUnusual\b/.test(name)) prefixes.push('Unusual');
+    return [...prefixes, name].join(' ');
+  }
+  function warPaintBaseName(data, name) {
+    name = name.replace(/^Strange(?:\(e\))?\s+/, '').replace(/^Unusual\s+/, '');
+    if (data.effect_name && name.startsWith(data.effect_name + ' ')) name = name.slice(data.effect_name.length + 1);
+    return name;
+  }
+  function warPaintSku(data) {
+    if (!/^\d+$/.test(String(data.defindex)) || !/^\d+$/.test(String(data.paint_kit)) || !isWarPaintData(data)) return null;
+    const parts = [data.defindex, data.quality || '15'];
+    if (Number(data.effect_id) > 0) parts.push('u' + data.effect_id);
+    parts.push('w' + data.wear_tier, 'pk' + data.paint_kit);
+    if (String(data.craftable) === '0' || data.craftable === false) parts.push('uncraftable');
+    if (Number(data.ks_tier) > 0) parts.push('kt-' + data.ks_tier);
+    if (enabledItemFlag(data.festivized)) parts.push('festive');
+    if (String(data.quality) !== '11' && enabledItemFlag(data.quality_elevated)) parts.push('strange');
+    return parts.join(';');
+  }
+  function warPaintSchemaRequest(path) {
+    return new Promise((resolve, reject) => GM_xmlhttpRequest({
+      method: 'GET', url: 'https://schema.autobot.tf/' + path,
+      responseType: 'json', timeout: 10000,
+      onload: (response) => {
+        const data = response.response;
+        if (response.status === 200 && data?.success) resolve(data);
+        else reject(new Error('War paint schema lookup failed'));
+      },
+      onerror: () => reject(new Error('War paint schema unavailable')),
+      ontimeout: () => reject(new Error('War paint schema lookup timed out'))
+    }));
+  }
+  async function resolveWarPaintData(data) {
+    let result = normalizeWarPaintData(data);
+    if (!warPaintSku(result)) {
+      let name = warPaintMarketName(result);
+      if (result.effect_name && /\bUnusual\s/.test(name)) name = result.effect_name + ' ' + name.replace(/\bUnusual\s+/, '');
+      const response = await warPaintSchemaRequest('getItemObject/fromName/' + encodeURIComponent(name));
+      const item = response.item;
+      if (!item || !Number.isInteger(item.defindex) || !Number.isInteger(item.paintkit) || !item.wear) throw new Error('No textured item found');
+      result = { ...result, defindex: String(item.defindex), quality: String(item.quality), paint_kit: String(item.paintkit), wear_tier: String(item.wear) };
+    }
+    const canonical = await warPaintSchemaRequest('getName/fromSku/' + warPaintSku(result) + '?proper=true&usePipeForSkin=true');
+    if (typeof canonical.name !== 'string' || !canonical.name.includes(' | ')) throw new Error('No textured item name found');
+    result.skin_name = warPaintBaseName(result, canonical.name);
+    return result;
+  }
+  async function unappliedWarPaintUrl(data, href = window.location.href) {
+    if (!isWarPaintData(data) || /\|\s*War Paint\b/i.test(data.skin_name || '')) return null;
+    const unapplied = { ...data, defindex: String(17000 + Number(data.paint_kit)), ks_tier: '0', festivized: '0' };
+    // Validate the definition: legacy decorated weapons have no unapplied paint.
+    let response;
+    try {
+      response = await warPaintSchemaRequest('getName/fromSku/' + warPaintSku(unapplied) + '?proper=true&usePipeForSkin=true');
+    } catch { return null; }
+    if (typeof response.name !== 'string' || !/\|\s*War Paint\b/.test(response.name)) return null;
+    const name = warPaintBaseName(data, response.name);
+    const url = new URL(href);
+    const parts = url.pathname.split('/');
+    parts[3] = encodeURIComponent(name);
+    url.pathname = parts.join('/');
+    return url.href;
+  }
+  function buildWarPaintSiteLink(site, data) {
+    const name = warPaintMarketName(data);
+    const effectName = data.effect_name ? data.effect_name + ' ' + name.replace(/\bUnusual\s+/, '') : name;
+    if (site.siteName === 'Marketplace.tf') {
+      const sku = warPaintSku(data);
+      return sku ? site.baseLink + sku : null;
+    }
+    if (site.siteName === 'Mannco.store') return site.baseLink + toDashSeparatedWords([data.effect_name, name].filter(Boolean).join(' ')).replace(/-+/g, '-').toLowerCase();
+    if (site.siteName === 'STN.tf') {
+      const stnName = data.effect_name ? name.replace(/\bUnusual\b/, 'Unusual ' + data.effect_name) : name;
+      return 'https://stntrading.eu/item/tf2/' + encodeURIComponent(stnName).replace(/%20/g, '+');
+    }
+    if (site.siteName === 'Archivist.tf') return site.baseLink + encodeURIComponent(effectName) + '&at=' + convertCurrentDayToDateTail();
+    return site.baseLink + encodeURIComponent(effectName);
+  }
+  // End war paint link helpers.
+
   // src/features/StatsLinks/linkBuilders.js
   var stripForbiddenCharacters = (value = "") => value.replace(/['!(|):]/g, ""), toPlusSeparatedWords = (value = "") => value.split(" ").join("+"), toDashSeparatedWords = (value = "") => stripForbiddenCharacters(value).split(" ").join("-"), defaultLinkBuilder = ({ effect_name = "", name = "" }) => `${effect_name} ${name}`, linkBuilders = {
     "STN.tf": ({ effect_name, name }) => [effect_name, name].map(toPlusSeparatedWords).join("+"),
@@ -6664,6 +6775,8 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
     "Archivist.tf": (itemData) => `${itemData.quality_elevated ? "Strange " : ""}${itemData.effect_name} ${itemData.name}&at=${convertCurrentDayToDateTail()}`
   };
   function buildSiteLink(site, itemData) {
+    if (site.href) return site.href;
+    if (isWarPaintData(itemData)) return buildWarPaintSiteLink(site, itemData);
     let buildSuffix = linkBuilders[site.siteName] ?? defaultLinkBuilder;
     return site.baseLink + buildSuffix(itemData);
   }
@@ -6675,7 +6788,23 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
     constructor() {
       importSharedButton(), this.itemData = document.querySelector(
         ".stats-header-item > .item"
-      )?.dataset, this.itemData && (this.$itemName = document.querySelector(".stats-header-title"), this._splitTitle(), this._makeStrangeNameClickable(), this._renderSiteLinks(), this._listenForSettings());
+      )?.dataset;
+      if (this.itemData) {
+        this.itemData = normalizeWarPaintData(this.itemData);
+        this.$itemName = document.querySelector(".stats-header-title");
+        this._splitTitle(), this._makeStrangeNameClickable(), this._renderSiteLinks(), this._listenForSettings();
+        if (isWarPaintData(this.itemData)) this._loadWarPaintLinks();
+      }
+    }
+    async _loadWarPaintLinks() {
+      try {
+        Object.assign(this.itemData, await resolveWarPaintData(this.itemData));
+        this.refreshSiteLinks();
+        this.unappliedWarPaintHref = await unappliedWarPaintUrl(this.itemData);
+        this.refreshSiteLinks();
+      } catch (error) {
+        console.warn("Could not resolve war paint links:", error);
+      }
     }
     /**
      * Visibility of a site button is configured from the BPC+ settings modal.
@@ -6703,6 +6832,7 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
      * Strange unusuals have their own stats page - let the title lead to the non-strange one.
      */
     _makeStrangeNameClickable() {
+      if (isWarPaintData(this.itemData)) return;
       this.$itemName?.innerText.toLowerCase().includes("strange") && (this.$itemName.classList.add("clickable-name"), this.$itemName.title = "Redirect to Non-Strange unusual", this.$itemName.addEventListener("click", () => {
         window.location.href = window.location.href.replace(
           "Strange%20",
@@ -6711,7 +6841,7 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
       }));
     }
     _renderSiteLinks() {
-      if (!this.itemData.effect_name) return;
+      if (!this.itemData.effect_name && !isWarPaintData(this.itemData)) return;
       let $priceBoxes = document.querySelector(".price-boxes");
       $priceBoxes && (this.$nativePriceBoxes = [...$priceBoxes.children].filter(
         ($child) => $child.classList.contains("price-box")
@@ -6786,12 +6916,12 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
      * The box rendered by backpack.tf itself wins, our link is built only when it is missing.
      */
     _getMarketplaceBox() {
-      if (this.$defaultMarketplaceBox) return this.$defaultMarketplaceBox;
+      if (this.$defaultMarketplaceBox && !isWarPaintData(this.itemData)) return this.$defaultMarketplaceBox;
       if (_StatsLinks.isSiteHidden(marketplaceSiteName)) return null;
       let marketplaceSite = sites.find(
         (site) => site.siteName === marketplaceSiteName
       );
-      return marketplaceSite ? this._createSiteLink(marketplaceSite) : null;
+      return marketplaceSite && buildSiteLink(marketplaceSite, this.itemData) ? this._createSiteLink(marketplaceSite) : null;
     }
     _getVisibleSites() {
       let visibleSites = sites.filter(
@@ -6800,7 +6930,11 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
         ...button,
         custom: !0
       }));
-      return [...visibleSites, ...customSites];
+      if (this.unappliedWarPaintHref) visibleSites.push({
+        siteName: "Unapplied War Paint", href: this.unappliedWarPaintHref,
+        iconClass: "fa fa-paint-brush", inSideColumn: !0
+      });
+      return [...visibleSites, ...customSites].filter((site) => site.custom || buildSiteLink(site, this.itemData));
     }
     /**
      * A saved custom-button config rendered exactly like the native site buttons.
@@ -6829,7 +6963,7 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
     }
     _createSiteLink(site) {
       let isCustom = !!site.custom, name = isCustom ? buildCustomName(site, this.itemData) : site.siteName, href = isCustom ? buildCustomLink(site, this.itemData) : buildSiteLink(site, this.itemData), $link = document.createElement("a");
-      $link.className = `price-box${isCustom ? " bcp-custom-site" : ""}`, $link.dataset.tip = "top", $link.title = name, $link.href = href, $link.target = "_blank";
+      $link.className = `price-box${isCustom ? " bcp-custom-site" : ""}`, $link.dataset.tip = "top", $link.title = name, $link.href = href, $link.target = "_blank", $link.rel = "noopener noreferrer";
       let $icon = document.createElement("div");
       $icon.className = "icon", $icon.append(this._createIcon(site, href, name));
       let $text = document.createElement("div");
@@ -6837,6 +6971,9 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
       let $value = document.createElement("div");
       $value.className = "value", $value.style.cssText = "font-size: 10px; color: #54748b", $value.textContent = "View on";
       let $subtitle = document.createElement("div");
+      if (site.siteName === "Unapplied War Paint") {
+        $text.style.whiteSpace = "normal";
+      }
       return $subtitle.className = "subtitle", $subtitle.style.cssText = "font-size: 18px; color: #555", $subtitle.textContent = isCustom ? name : name.replace(".store", ""), $text.append($value, $subtitle), $link.append($icon, $text), $link;
     }
     _createIcon(site, href, name = "") {
@@ -7175,7 +7312,7 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
       return this._getLinkConfigs().map((config) => this._createLink(config));
     }
     _getLinkConfigs() {
-      let name = encodeURIComponent(this.itemData.name), effectName = this.itemData.effect_name, configs = [
+      let name = encodeURIComponent(this.itemData.name), effectName = this.itemData.effect_name, configs = isWarPaintData(normalizeWarPaintData(this.itemData)) ? [] : [
         {
           iconClass: "fa fa-fw fa-moon-o",
           href: `/unusual/${name}`,
@@ -7201,7 +7338,7 @@ body.bcp-hide-instance-counter .bcp-instance-counter {
     _getClassifiedsTail() {
       let $expandLink = [
         ...document.querySelectorAll('a[href^="/classifieds?"]')
-      ].find(($link) => $link.getAttribute("href").includes("particle="));
+      ].find(($link) => /(?:particle|texture|paint_kit|item)=/.test($link.getAttribute("href")));
       return $expandLink ? $expandLink.getAttribute("href").split("?")[1] ?? "" : "";
     }
     _createLink({ iconClass, href, title }) {

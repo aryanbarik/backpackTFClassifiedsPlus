@@ -1,6 +1,7 @@
 # Backpack Classifieds+
 **This script adds:** 
-  - Bunch of buttons on unu stat page
+  - Site buttons on unusual, war paint, and painted weapon stats pages
+  - Links from painted weapons to the matching unapplied war paint
   - Marketplace crosslist listings toggler
   - Strange (unusual) buyorders toggler
   - Spell buyorders toggler
@@ -10,14 +11,24 @@
   - Page navigating as sidebars
 
 
-## Installation 
->You need tampermonkey/greasemonkey to use the script
+## Installation
 
-To install the script, press [here](https://github.com/yaboieeek/backpack-tf-crosslist-remover/raw/refs/heads/main/backpackTFClassifiedsPlus.user.js)
+1. [Install Tampermonkey](https://www.tampermonkey.net/).
+2. [Install Backpack Classifieds+](https://raw.githubusercontent.com/aryanbarik/backpackTFClassifiedsPlus/main/backpackTFClassifiedsPlus.user.js).
+3. Click **Install** in Tampermonkey, then refresh backpack.tf.
 
-## Usage 
->[!WARNING]
->The script only works with unusuals
+If the script opens as plain text, open Tampermonkey's dashboard, select **Utilities**, and paste the script link into **Install from URL**. Updates come from this fork.
+
+## War paints
+
+Open a war paint or painted weapon stats page on backpack.tf. Site buttons use the item's quality, wear, paint kit, and unusual effect rather than assuming every item is an unusual hat.
+
+On applied war paints, **Unapplied War Paint** opens the corresponding backpack.tf stats page with the same quality, wear, craftability, and effect. Weapon killstreak and Festivized modifiers are omitted from the unapplied paint. Legacy skins with no unapplied war paint do not get this button; unapplied paints do not link to themselves.
+
+The script uses schema.autobot.tf to resolve skin names and verify that the unapplied paint exists. Allow that domain if Tampermonkey asks. Existing links remain available if the lookup fails. These additions cover stats page navigation and site links; the fork does not add war paint buy-order creation.
+
+## Usage
+
 ### Filters & Listing controls
 - Open the classifieds page. Button with settings will appear on the buyorders header: 
 ![buyorder-header-screenshot](https://github.com/user-attachments/assets/b96ce687-8075-40d5-b03f-8da686aceee8)
@@ -43,3 +54,11 @@ __on discord__: `@ee3k`
 
 
 
+
+## Development
+
+Run `node --check backpackTFClassifiedsPlus.user.js` and `node --test tests/war-paints.test.cjs`. The repository distributes a standalone userscript; there is no build step.
+
+## Credits
+
+Forked from [yaboieeek/backpackTFClassifiedsPlus](https://github.com/yaboieeek/backpackTFClassifiedsPlus).
