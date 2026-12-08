@@ -19,6 +19,14 @@
 
 If the script opens as plain text, open Tampermonkey's dashboard, select **Utilities**, and paste the script link into **Install from URL**. Updates come from this fork.
 
+## next.backpack.tf
+
+[Install NextTF+](https://raw.githubusercontent.com/aryanbarik/backpackTFClassifiedsPlus/main/NextTFPlus.user.js) for **Mannco.store** and **SCM** buttons below the heading on next.backpack.tf item stats pages. This companion script runs on next.backpack.tf; the main script above runs on classic backpack.tf. You can install both.
+
+The links include quality, war paint texture, wear, and unusual effects. SCM opens the exact listing with an effect filter when applicable. Links refresh during site navigation. Numeric texture and effect IDs are resolved through schema.autobot.tf; allow access if Tampermonkey asks. Failed lookups offer a **Retry** button.
+
+This is focused link support for the new site. The companion retains its existing snapshot page memory; the classic classifieds controls and trading tools remain in the main script.
+
 ## War paints
 
 Open a war paint or painted weapon stats page on backpack.tf. Site buttons use the item's quality, wear, paint kit, and unusual effect rather than assuming every item is an unusual hat.
@@ -57,7 +65,7 @@ __on discord__: `@ee3k`
 
 ## Development
 
-Run `node --check backpackTFClassifiedsPlus.user.js` and `node --test tests/war-paints.test.cjs`. The repository distributes a standalone userscript; there is no build step.
+Run `node --check backpackTFClassifiedsPlus.user.js`, `node --check NextTFPlus.user.js`, and `node --test tests/*.test.cjs`. The repository distributes standalone userscripts; there is no build step.
 
 ## Credits
 
